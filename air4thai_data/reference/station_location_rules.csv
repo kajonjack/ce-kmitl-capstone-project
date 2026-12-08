@@ -1,0 +1,16 @@
+first_year,last_year,workbook_station_id,station_id,site_id,api_station_id,latitude,longitude,evidence,coordinate_status
+2018,2026,10T,10T,10T,O10,,,Air4Thai bulk O10 and individual 10t give the same Khlong Chan site and coordinates.,
+2018,2025,11T,11T,11T_HUAI_KHWANG,,13.775534,100.569170,https://ir-ithesis.swu.ac.th/bitstreams/4118ff3f-e5c5-471b-b72f-8df067117d80/download#page=81,
+2019,2020,13T,13T,13T_EGAT,,13.8069333,100.5355167,https://aqicn.org/city/thailand/nonthaburi/egat/th/,
+2018,2026,14T,14T,14T,14T,,,The API coordinates match the Sri Samran highway police site in Table 3.1. https://explore.nrct.go.th/file_upload/submitter/file_upload/7fb0d0432184bf53f6e35a0785caa0fd0ff697a3e162ef05.pdf#page=15,
+2017,2024,30T,30T,30T_THA_PRADU,,12.671592,101.275928,https://ojs.kmutnb.ac.th/index.php/ijst/article/download/6755/pdf_427#page=4,
+2017,2026,32T,32T,32T_LAEM_CHABANG,O61,,,Excel and Air4Thai O61 identify the Laem Chabang municipal stadium. Individual 32t now identifies a site in Songkhla.,
+2017,2026,79T,79T,79T,O67,,,Air4Thai bulk O67 and individual 79t give the same Kanchanaburi meteorological station and coordinates.,
+2019,2026,81T,81T,81T,O69,,,Air4Thai bulk O69 and individual 81t give the same Nakhon Pathom reservoir site and coordinates.,
+2018,2018,70T,70T,70T_WIANG,,19.1670,99.8962,https://scienceasia.org/2022.48.n1/scias48_75.pdf#page=7,
+2019,2019,70T*,70T,70T_WIANG,,19.1670,99.8962,https://scienceasia.org/2022.48.n1/scias48_75.pdf#page=7,
+2019,2019,70T**,70T,70T,70T,,,2019.xlsx station details identify the Phayao stadium in Ban Tom.,
+2018,2018,71T,71T,71T,71T,,,"Use the Air4Thai park site for 2018 spatial features as requested. Both sites are in Aranyaprathet Subdistrict. The school map point (13.691504, 102.500017) is 1.13 km from the park sensor. https://sriaran.ac.th/index_view.php?School_ID=1027740230&page=info",site_proxy
+2018,2020,72T,72T,72T_NA_AN,,17.452595,101.7294,https://so02.tci-thaijo.org/index.php/sahasart/article/download/242909/167222/872604#page=6,
+2021,2021,72T(เก่า),72T,72T_NA_AN,,17.452595,101.7294,https://so02.tci-thaijo.org/index.php/sahasart/article/download/242909/167222/872604#page=6,
+2021,2022,72T(ใหม่),72T,72T,72T,,,2021-2022.xlsx station details identify the park in Kut Pong.,

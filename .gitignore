@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.pem
+*.key
+*.json
+data/
+.cache/
+logs/
+air4thai_data/derived/pm25_*.csv
