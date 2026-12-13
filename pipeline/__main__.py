@@ -11,6 +11,7 @@ from statistics import fmean
 from dotenv import load_dotenv
 
 from .core import KEY, ROOT, TZ, Stations, Store, batches, days, unique
+from .eac4 import EAC4
 from .firms import Firms
 from .sources import HTTP, OpenMeteo, air4thai_hourly
 from .tables import clean, integrate, partition
@@ -22,6 +23,7 @@ def collect(args, store: Store, requested: list[date]) -> None:
     station_book = Stations([s.strip().upper() for s in args.stations])
     http = HTTP()
     open_meteo = OpenMeteo(http, args.batch_size)
+    cams = EAC4(args.cams_cache)
     firms = Firms(http, args.firms_cache)
     existing = {} if args.force else {
         (s, y): store.names(f"raw/{s}/{y}")
@@ -63,8 +65,10 @@ def collect(args, store: Store, requested: list[date]) -> None:
                 continue
             if source == "firms":
                 output = firms.fetch(wanted[0], wanted[-1], subset)
+            elif source == "cams":
+                output = cams.fetch(wanted[0], wanted[-1], subset)
             else:
-                output = open_meteo.fetch(wanted[0], wanted[-1], subset, weather=source == "weather")
+                output = open_meteo.fetch(wanted[0], wanted[-1], subset)
             unique(output, KEY, source)
             for day in wanted:
                 store.write(partition("raw", source, day), output[output.date.eq(str(day))], args.force)
@@ -85,6 +89,7 @@ def arguments():
         command.add_argument("--batch-size", type=int, default=10)
         command.add_argument("--min-pm-hours", type=int, default=18)
         command.add_argument("--firms-cache", type=Path, default=ROOT / ".cache/firms")
+        command.add_argument("--cams-cache", type=Path, default=ROOT / ".cache/cams-eac4")
         command.add_argument("--force", action="store_true")
     backfill.add_argument("--start", type=date.fromisoformat, required=True)
     backfill.add_argument("--end", type=date.fromisoformat, required=True)
@@ -96,7 +101,7 @@ def arguments():
         command.add_argument("--end", type=date.fromisoformat, required=True)
         command.add_argument("--skip-existing", action="store_true")
         if stage == "clean":
-            command.add_argument("--min-co-hours", type=int, default=18)
+            command.add_argument("--min-co-observations", type=int, default=6)
     args = parser.parse_args()
     if args.command == "daily":
         yesterday = datetime.now(TZ).date() - timedelta(days=1)
@@ -109,8 +114,8 @@ def arguments():
             parser.error("Use 1–24 min PM hours and positive chunk/batch sizes")
         if args.end >= datetime.now(TZ).date():
             parser.error("Ingestion expects completed calendar days in Asia/Bangkok")
-    if args.command == "clean" and not 1 <= args.min_co_hours <= 24:
-        parser.error("Use 1–24 min CO hours")
+    if args.command == "clean" and not 1 <= args.min_co_observations <= 8:
+        parser.error("Use 1–8 minimum CAMS CO observations")
     return args
 
 
@@ -128,7 +133,7 @@ def main():
         if args.command == "integrate":
             frame = integrate(store, day)
         else:
-            frame = clean(store.read(partition("integrate", "", day)), args.min_co_hours)
+            frame = clean(store.read(partition("integrate", "", day)), args.min_co_observations)
         store.write(destination, frame, not args.skip_existing)
         print(f"{args.command}: {day} ({len(frame)} rows)", flush=True)
 

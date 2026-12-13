@@ -1,4 +1,4 @@
-"""Open-Meteo IFS/CAMS and Air4Thai history clients."""
+"""Open-Meteo IFS and Air4Thai history clients."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 import math
 import os
-from statistics import fmean, pstdev
 import time
 from urllib.parse import urlsplit
 
@@ -17,20 +16,32 @@ from .core import KEY, Site, TZ, batches, days
 
 AIR4THAI = "https://air4thai.pcd.go.th/forweb/getHistoryData.php"
 IFS_START = date(2017, 1, 1)
-CAMS_START = date(2022, 8, 4)
-TEMP = "temperature_2m"
 TEMP_EXTREMES = ("temperature_2m_min", "temperature_2m_max")
 WEATHER = (
-    "temperature_2m_mean", "relative_humidity_2m_mean", "surface_pressure_mean",
-    "precipitation_sum", "wind_speed_10m_mean", "wind_speed_10m_max",
-    "wind_direction_10m_dominant", "shortwave_radiation_sum", "sunshine_duration",
+    "weather_code",
+    "temperature_2m_mean", "temperature_2m_max", "temperature_2m_min",
+    "apparent_temperature_mean", "apparent_temperature_max", "apparent_temperature_min",
+    "sunrise", "sunset", "daylight_duration", "sunshine_duration",
+    "precipitation_sum", "rain_sum", "snowfall_sum", "precipitation_hours",
+    "wind_speed_10m_max", "wind_gusts_10m_max", "wind_direction_10m_dominant",
+    "shortwave_radiation_sum", "et0_fao_evapotranspiration",
+    "cloud_cover_mean", "cloud_cover_max", "cloud_cover_min",
+    "dew_point_2m_mean", "dew_point_2m_max", "dew_point_2m_min",
+    "et0_fao_evapotranspiration_sum",
+    "relative_humidity_2m_mean", "relative_humidity_2m_max", "relative_humidity_2m_min",
+    "snowfall_water_equivalent_sum",
+    "pressure_msl_mean", "pressure_msl_max", "pressure_msl_min",
+    "surface_pressure_mean", "surface_pressure_max", "surface_pressure_min",
+    "wind_gusts_10m_mean", "wind_speed_10m_mean",
+    "wind_gusts_10m_min", "wind_speed_10m_min",
+    "wet_bulb_temperature_2m_mean", "wet_bulb_temperature_2m_max",
+    "wet_bulb_temperature_2m_min", "vapour_pressure_deficit_max",
+    "soil_moisture_0_to_100cm_mean", "soil_moisture_0_to_7cm_mean",
+    "soil_moisture_28_to_100cm_mean", "soil_moisture_7_to_28cm_mean",
+    "soil_temperature_0_to_100cm_mean", "soil_temperature_0_to_7cm_mean",
+    "soil_temperature_28_to_100cm_mean", "soil_temperature_7_to_28cm_mean",
 )
-AQ = ("aerosol_optical_depth", "carbon_monoxide")
-WEATHER_FIELDS = [*KEY, "weather_source", "weather_grid_lat", "weather_grid_lon",
-                  "weather_valid_hours", *WEATHER, *TEMP_EXTREMES]
-CAMS_FIELDS = [*KEY, "cams_source", "cams_grid_lat", "cams_grid_lon",
-               "aod550_mean", "aod550_valid_hours", "co_mean_ugm3", "co_max_ugm3",
-               "co_std_ugm3", "co_8h_max_ugm3", "co_valid_hours", "co_valid_8h_windows"]
+WEATHER_FIELDS = [*KEY, "weather_source", "weather_grid_lat", "weather_grid_lon", *WEATHER]
 
 
 class HTTP:
@@ -89,15 +100,16 @@ class OpenMeteo:
         self.batch_size = batch_size
         self.key = os.getenv("OPEN_METEO_API_KEY", "")
 
-    def request(self, first: date, last: date, sites: list[Site], weather: bool):
+    def request(self, first: date, last: date, sites: list[Site]):
         by_coordinate = defaultdict(list)
         for site in sites:
             by_coordinate[site.latitude, site.longitude].append(site)
         host, endpoint, options = (
-            ("archive-api", "archive", {"models": "ecmwf_ifs", "hourly": TEMP,
-             "daily": ",".join(WEATHER), "wind_speed_unit": "ms"})
-            if weather else
-            ("air-quality-api", "air-quality", {"domains": "cams_global", "hourly": ",".join(AQ)})
+            "archive-api", "archive", {
+                "models": "ecmwf_ifs",
+                "daily": ",".join(WEATHER),
+                "wind_speed_unit": "ms",
+            }
         )
         if self.key:
             host = "customer-" + host
@@ -117,56 +129,32 @@ class OpenMeteo:
             for i, coords in enumerate(group):
                 yield by_coordinate[coords], mapped[i]
 
-    def fetch(self, first: date, last: date, membership: dict[date, set[Site]], weather: bool) -> pd.DataFrame:
-        first = max(first, IFS_START if weather else CAMS_START)
-        fields = WEATHER_FIELDS if weather else CAMS_FIELDS
+    def fetch(self, first: date, last: date, membership: dict[date, set[Site]]) -> pd.DataFrame:
+        first = max(first, IFS_START)
+        fields = WEATHER_FIELDS
         calendar = days(first, last)
         sites = sorted({s for day in calendar for s in membership.get(day, ())}, key=lambda s: s.site_id)
         if not sites:
             return pd.DataFrame(columns=fields)
-        expected = [f"{day}T{hour:02d}:00" for day in calendar for hour in range(24)]
         rows = []
-        for group, item in self.request(first, last, sites, weather):
-            hourly = item["hourly"]
-            names = (TEMP,) if weather else AQ
-            if item["utc_offset_seconds"] != 25200 or hourly["time"] != expected or any(
-                len(hourly[name]) != len(expected) for name in names
-            ):
-                raise ValueError("Unexpected Open-Meteo hourly series")
+        for group, item in self.request(first, last, sites):
             daily = item.get("daily")
-            if weather and (daily["time"] != [str(day) for day in calendar] or any(
-                len(daily[name]) != len(calendar) for name in WEATHER
-            )):
+            if (
+                not isinstance(daily, dict)
+                or item.get("timezone") != TZ.key
+                or daily.get("time") != [str(day) for day in calendar]
+                or any(
+                    name not in daily or len(daily[name]) != len(calendar)
+                    for name in WEATHER
+                )
+            ):
                 raise ValueError("Unexpected Open-Meteo daily series")
             for i, day in enumerate(calendar):
-                chunk = slice(i * 24, (i + 1) * 24)
-                if weather:
-                    values = [number(v) for v in hourly[TEMP][chunk]]
-                    valid = sum(v is not None for v in values)
-                    data = {"weather_source": "open_meteo_ecmwf_ifs",
-                            "weather_grid_lat": item["latitude"], "weather_grid_lon": item["longitude"],
-                            "weather_valid_hours": valid, **{v: daily[v][i] for v in WEATHER},
-                            TEMP_EXTREMES[0]: min(values) if valid == 24 else None,
-                            TEMP_EXTREMES[1]: max(values) if valid == 24 else None}
-                else:
-                    data = cams_values(item, chunk)
+                data = {"weather_source": "open_meteo_ecmwf_ifs",
+                        "weather_grid_lat": item["latitude"], "weather_grid_lon": item["longitude"],
+                        **{v: daily[v][i] for v in WEATHER}}
                 rows.extend({**site.key(day), **data} for site in group if site in membership.get(day, ()))
         return pd.DataFrame(rows, columns=fields)
-
-
-def cams_values(item: dict, chunk: slice) -> dict:
-    aod = [value for v in item["hourly"][AQ[0]][chunk] if (value := nonnegative(v)) is not None]
-    co = [nonnegative(v) for v in item["hourly"][AQ[1]][chunk]]
-    observed = [v for v in co if v is not None]
-    windows = [fmean(co[i:i + 8]) for i in range(17) if None not in co[i:i + 8]]
-    return {
-        "cams_source": "open_meteo_cams_global", "cams_grid_lat": item["latitude"],
-        "cams_grid_lon": item["longitude"], "aod550_mean": fmean(aod) if aod else None,
-        "aod550_valid_hours": len(aod), "co_mean_ugm3": fmean(observed) if observed else None,
-        "co_max_ugm3": max(observed, default=None), "co_std_ugm3": pstdev(observed) if observed else None,
-        "co_8h_max_ugm3": max(windows, default=None), "co_valid_hours": len(observed),
-        "co_valid_8h_windows": len(windows),
-    }
 
 
 def air4thai_hourly(http: HTTP, first: date, last: date, sites: set[Site], batch_size: int) -> dict:
