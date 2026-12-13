@@ -1,4 +1,6 @@
 from datetime import date
+import io
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -7,7 +9,7 @@ from google.api_core.exceptions import PreconditionFailed
 import pandas as pd
 
 from pipeline.core import KEY, Site, Stations, Store
-from pipeline.firms import FIELDS
+from pipeline.firms import FIELDS, Firms, read_points
 from pipeline.sources import air4thai_hourly
 from pipeline.tables import clean, integrate, partition
 
@@ -72,6 +74,21 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(store.write("raw/air4thai/2026/test.csv", day_table, False))
         with self.assertRaises(PreconditionFailed):
             store.write("raw/air4thai/2026/test.csv", day_table, True)
+
+    def test_firms_fetch_handles_mixed_empty_and_nonempty_api_csvs(self):
+        day = date(2026, 4, 2)
+        site = Site("05T", "05T", 13.66, 100.60, "05T")
+        empty_csv = "latitude,longitude,acq_date,acq_time\n"
+        nonempty_csv = "latitude,longitude,acq_date,acq_time\n13.66,100.60,2026-04-02,0630\n"
+        firms = Firms(MagicMock(), Path("/tmp/unused-firms-cache"))
+        firms.archive_year = MagicMock(return_value=(read_points(io.StringIO(empty_csv)), set()))
+        firms.recent = MagicMock(return_value=(
+            [read_points(io.StringIO(empty_csv)), read_points(io.StringIO(nonempty_csv))],
+            {date(2026, 4, 1): {"SNPP_NRT"}, date(2026, 4, 2): {"SNPP_NRT"}},
+        ))
+        result = firms.fetch(day, day, {day: {site}})
+        self.assertEqual(result.loc[0, "hotspot_count_2km"], 1)
+        self.assertEqual(result.loc[0, "hotspot_count_20km"], 1)
 
 
 if __name__ == "__main__":

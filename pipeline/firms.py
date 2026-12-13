@@ -23,12 +23,17 @@ COUNTRIES = ("Thailand", "Myanmar", "Lao_PDR", "Cambodia", "Malaysia")
 ARCHIVE_SENSORS = {"viirs-snpp": "SNPP", "viirs-jpss1": "NOAA20", "viirs-noaa21": "NOAA21"}
 API_SENSORS = ("SNPP", "NOAA20", "NOAA21")
 POINTS = ["latitude", "longitude", "acq_date", "acq_time"]
+POINT_TYPES = {"latitude": "float64", "longitude": "float64", "acq_date": "string", "acq_time": "string"}
 FIELDS = [*KEY, "firms_source", "firms_sensors", "firms_utc_days_available",
           "hotspot_count_2km", "hotspot_count_20km"]
 
 
+def empty_points() -> pd.DataFrame:
+    return pd.DataFrame({column: pd.Series(dtype=dtype) for column, dtype in POINT_TYPES.items()})
+
+
 def read_points(path) -> pd.DataFrame:
-    return pd.read_csv(path, usecols=POINTS, dtype={"acq_date": "string", "acq_time": "string"})
+    return pd.read_csv(path, usecols=POINTS, dtype=POINT_TYPES)
 
 
 class Firms:
@@ -73,7 +78,7 @@ class Firms:
                 continue
             sensors.add(f"{sensor}_SP")
             frames.extend(read_points(self.archive_file(name, year, file)) for file in country_files)
-        return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=POINTS)), sensors
+        return (pd.concat(frames, ignore_index=True) if frames else empty_points()), sensors
 
     @lru_cache(maxsize=1)
     def availability(self, key: str) -> dict[str, tuple[date, date]]:
@@ -139,7 +144,7 @@ class Firms:
             api_frames, api_coverage = self.recent(remaining, sites)
             frames.extend(api_frames)
             coverage.update(api_coverage)
-        points = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=POINTS)
+        points = pd.concat(frames, ignore_index=True) if frames else empty_points()
         stamps = pd.to_datetime(points.acq_date + points.acq_time.str.zfill(4), format="%Y-%m-%d%H%M", utc=True)
         points["date"] = stamps.dt.tz_convert(TZ).dt.strftime("%Y-%m-%d")
         rows = []
