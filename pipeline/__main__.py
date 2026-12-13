@@ -11,6 +11,7 @@ from statistics import fmean
 from dotenv import load_dotenv
 
 from .core import KEY, ROOT, TZ, Stations, Store, batches, days, unique
+from .dataset import build_dataset
 from .eac4 import EAC4
 from .firms import Firms
 from .sources import HTTP, OpenMeteo, air4thai_hourly
@@ -102,6 +103,11 @@ def arguments():
         command.add_argument("--skip-existing", action="store_true")
         if stage == "clean":
             command.add_argument("--min-co-observations", type=int, default=6)
+    dataset = commands.add_parser("dataset", help="Build a forecasting CSV from cleaned partitions")
+    dataset.add_argument("--start", type=date.fromisoformat, required=True)
+    dataset.add_argument("--end", type=date.fromisoformat, required=True)
+    dataset.add_argument("--output", type=Path, default=ROOT / "data" / "dataset" / "all_stations_daily.csv")
+    dataset.add_argument("--workers", type=int, default=16, help="Parallel clean partition reads")
     args = parser.parse_args()
     if args.command == "daily":
         yesterday = datetime.now(TZ).date() - timedelta(days=1)
@@ -116,12 +122,18 @@ def arguments():
             parser.error("Ingestion expects completed calendar days in Asia/Bangkok")
     if args.command == "clean" and not 1 <= args.min_co_observations <= 8:
         parser.error("Use 1–8 minimum CAMS CO observations")
+    if args.command == "dataset" and (args.workers < 1 or args.output.suffix.lower() != ".csv"):
+        parser.error("Dataset requires positive workers and a .csv output path")
     return args
 
 
 def main():
     args = arguments()
     store = Store(args.store)
+    if args.command == "dataset":
+        manifest = build_dataset(store, args.start, args.end, args.output, args.workers)
+        print(f"dataset: wrote {manifest['rows']:,} rows from {manifest['stations']} stations to {args.output}")
+        return
     requested = days(args.start, args.end)
     if args.command in ("backfill", "daily"):
         collect(args, store, requested)
