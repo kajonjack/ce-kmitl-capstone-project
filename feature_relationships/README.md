@@ -1,24 +1,31 @@
-﻿# Feature Relationships for Air4Thai PM2.5 Dataset
+# Air4Thai feature relationship analysis (Phases 1–3)
 
-Exploratory feature-to-feature and feature-to-target correlation analysis for the daily station dataset in Google Cloud Storage.
+This pipeline implements exploratory data analysis, seven-horizon feature–target relationships, and redundancy screening. It uses the generated dataset manifest as the feature whitelist and excludes 2025 from analytical calculations. For 2025 it records schema presence only; it does not evaluate labels.
 
-Run these commands from the main repository root in PowerShell:
+Build the station-day dataset first using the repository pipeline. That creates `data/dataset/all_stations_daily.csv` and its `.manifest.json`. The CLI also accepts local Parquet and a GCS URI with an explicit manifest path.
 
 ```powershell
-cd feature_relationships
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-New-Item -ItemType Directory -Force data | Out-Null
-gcloud storage cp gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/all_stations_daily.csv data/all_stations_daily.csv
-.\.venv\Scripts\python.exe analyze_features.py --input data/all_stations_daily.csv --output reports
+python -m pip install -r feature_relationships/requirements.txt
+python -m feature_relationships.src.cli --input data/dataset/all_stations_daily.csv --output feature_relationships/outputs
 ```
 
-The dataset is intentionally excluded from Git because it is large and is already stored in GCS.
+The default `quick` profile runs all three phases, using full data for EDA, pairwise pooled Pearson/Spearman, and deterministic MI subsampling (up to 5,000 paired rows). It leaves station-wise and residual relationships uncomputed. Use `--profile standard` to include those Phase 2 scopes.
 
-The analysis writes Pearson and Spearman feature correlation matrices, ranked feature pairs, and associations between available features and the future PM2.5 targets `target_pm25_t1` through `target_pm25_t7`.
+Run selected phases or change minimum paired sample counts:
 
-## Interpretation
+```powershell
+python -m feature_relationships.src.cli --phases 1,2 --min-correlation-samples 100 --min-mi-samples 300 --seed 42
+python -m feature_relationships.src.cli --input gs://bucket/path/all_stations_daily.csv --manifest path/to/all_stations_daily.manifest.json
+```
 
-Identifiers, dates, segment IDs, availability flags, and future target columns are excluded from the feature-to-feature matrices. Future PM2.5 labels are used only as targets in the separate association report. Correlations in this station-day panel can reflect seasonality, station differences, and lagged variables; they do not establish causation or model importance.
+Outputs are grouped under `outputs/eda`, `outputs/statistical`, and `outputs/redundancy`. The pipeline also exports feature and point-in-time availability registries, lineage, temporal split summary, run metadata, and a structural-only 2025 check.
 
-Set `--min-periods` to require more pairwise complete observations before a correlation is reported.
+## Scope and interpretation
+
+- EDA covers 2017–2024; feature relationships and redundancy use 2017–2023.
+- Pairwise-valid samples are used; the pipeline does not filter to rows complete across all features.
+- Correlation describes association, not causation or model utility. MI is unsigned. Redundancy thresholds flag candidates and never drop features automatically.
+- First-to-last station coverage is a proxy because station-operation metadata is unavailable.
+- `station_id` and `segment_id` define the temporal series. The dataset generator forms labels by exact daily shifts within segments.
+- CAMS and reanalysis publication latency is unknown. These are retrospective candidates until operational availability is verified.
+- Residual correlations are exploratory in-sample nuisance residuals, not out-of-fold estimates.
