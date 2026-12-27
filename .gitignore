@@ -8,5 +8,6 @@ __pycache__/
 *.json
 data/
 .cache/
+artifacts/pm25_relationship/
 logs/
 air4thai_data/derived/pm25_*.csv

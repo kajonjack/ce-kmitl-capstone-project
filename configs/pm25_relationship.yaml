@@ -1,0 +1,10 @@
+data: gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/all_stations_daily_v2.csv
+manifest: gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/manifest_v2.json
+success_marker: gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/_SUCCESS_v2
+# This F9 marker identifies the manifest by SHA-256. Require this generation too.
+manifest_generation: "1797268343453623"
+output_dir: artifacts/pm25_relationship
+seed: 42
+profile: standard
+device: cuda
+workers: 6
