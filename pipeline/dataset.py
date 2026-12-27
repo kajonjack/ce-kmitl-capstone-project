@@ -61,7 +61,8 @@ def build_features(cleaned: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     station = frame.station_id
     physical_break = (station.ne(station.shift()).fillna(True) | dates.diff().ne(ONE_DAY)
                       | frame.site_id.fillna("").ne(frame.site_id.fillna("").shift()).fillna(True))
-    site_run = physical_break.cumsum()
+    # Cast explicitly: newer pandas/Arrow combinations do not implement bool cumsum.
+    site_run = physical_break.astype("int64").cumsum()
     # Start a new segment on recovery after three missing critical days.
     # Decisions for day t use values observed on or before t.
     observed = frame[list(CRITICAL)].notna()

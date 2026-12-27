@@ -103,11 +103,25 @@ Which feature representations and input structures are appropriate for each down
 
 ### 4.1 Dataset URI
 
-Source:
+Baseline source dataset:
 
 `gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/all_stations_daily.csv`
 
-Expected dataset properties:
+Versioned Fourier dataset in the same GCS `dataset/` folder:
+
+`gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/all_stations_daily_v2.csv`
+
+Versioned manifest:
+
+`gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/manifest_v2.json`
+
+Use the baseline object as the immutable 125-feature reference. When the
+versioned object is available, use its manifest as the authoritative feature
+whitelist for v2 analysis and retain `original_feature_subset` for baseline
+comparisons. Do not infer that the v2 object exists unless it can be read from
+GCS.
+
+Expected baseline dataset properties:
 
 - Rows: 245,809
 - Columns: 178
@@ -118,6 +132,13 @@ Expected dataset properties:
 - Identifier and metadata columns: 5
 - Forecast targets: 7
 - Target availability columns: 7
+
+Expected versioned v2 properties, when present:
+
+- Rows: 245,809
+- Columns: 260
+- Model features: 207 (125 baseline + 82 added Fourier/spectral features)
+- All baseline observations, columns, ordering, and values preserved
 
 One observation represents a monitoring station/site on a calendar date.
 
