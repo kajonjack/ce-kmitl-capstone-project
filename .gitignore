@@ -1,13 +1,17 @@
 .env
 .venv/
+.venv-wsl/
 venv
 __pycache__/
 *.pyc
 *.pem
 *.key
 *.json
+!stage-1/stage1_config.json
 data/
 .cache/
 artifacts/pm25_relationship/
+artifacts/stage1/
+stage-1/artifacts/
 logs/
 air4thai_data/derived/pm25_*.csv

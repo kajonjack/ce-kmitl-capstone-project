@@ -1,0 +1,43 @@
+{
+  "data": "gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/all_stations_daily_v2.csv",
+  "manifest": "gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/dataset/manifest_v2.json",
+  "success_marker": "gs://ce-kmitl-capstone-project-data-bucket/air4thai-v1/_SUCCESS_v2",
+  "manifest_generation": "1797268343453623",
+  "seed": 42,
+  "development_start": "2017-01-01",
+  "development_end": "2024-12-31",
+  "folds": {
+    "F1": ["2017-01-01", "2020-12-31", "2021-01-01", "2021-12-31"],
+    "F2": ["2017-01-01", "2021-12-31", "2022-01-01", "2022-12-31"],
+    "F3": ["2017-01-01", "2022-12-31", "2023-01-01", "2023-12-31"],
+    "F4": ["2017-01-01", "2023-12-31", "2024-01-01", "2024-12-31"]
+  },
+  "lookback_days": 28,
+  "horizons": [1, 2, 3, 4, 5, 6, 7],
+  "loss": "mae",
+  "issue_time": "end_of_day_t_local",
+  "sample_policy": "complete_seven_observed_targets",
+  "minimum_partition_train_samples": 200,
+  "coverage_policy": "common_keys_primary_native_coverage_reported",
+  "uncertainty": {"method": "paired_date_block_bootstrap", "block_days": 28, "replicates": 500, "seed": 42, "interval_pct": 95},
+  "neighbor_policy": {
+    "kind": "nearest_k_within_radius",
+    "k": 3,
+    "radius_km": 100,
+    "aggregation": "mean_historical_pm25",
+    "tie_break": "station_id_then_site_id",
+    "no_neighbor": "zero_value_with_zero_count_mask"
+  },
+  "regional_policy": {
+    "kind": "train_only_coordinate_kmeans",
+    "regions": 5,
+    "random_state": 42
+  },
+  "model_profiles": {
+    "xgboost": {"objective": "reg:absoluteerror", "max_depth": 6, "learning_rate": 0.05, "n_estimators": 300, "reg_lambda": 1.0, "tree_method": "hist", "device": "cuda"},
+    "lightgbm": {"objective": "regression_l1", "num_leaves": 31, "max_depth": -1, "learning_rate": 0.05, "n_estimators": 300, "reg_lambda": 1.0, "device_type": "cuda"},
+    "lstm": {"hidden_size": 64, "layers": 2, "dropout": 0.1, "learning_rate": 0.001, "batch_size": 128, "optimizer": "adam", "epochs": 50, "patience": 8},
+    "gru": {"hidden_size": 64, "layers": 2, "dropout": 0.1, "learning_rate": 0.001, "batch_size": 128, "optimizer": "adam", "epochs": 50, "patience": 8},
+    "tft": {"hidden_size": 64, "attention_heads": 4, "recurrent_layers": 1, "dropout": 0.1, "learning_rate": 0.001, "batch_size": 128, "optimizer": "adam", "epochs": 50, "patience": 8, "point_loss": "mae"}
+  }
+}

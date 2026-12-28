@@ -1,0 +1,8 @@
+﻿# CUDA build on Windows: PyTorch CUDA wheels and XGBoost CUDA wheels are supported.
+# LightGBM's CUDA device_type=cuda build is Linux-only; native Windows uses its
+# OpenCL GPU backend (device_type=gpu) or CPU backend.
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+xgboost>=3.1,<4
+lightgbm>=4.6,<5
+pytorch-forecasting>=1.5,<2
