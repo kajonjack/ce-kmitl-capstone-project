@@ -6,6 +6,12 @@ unset PYTHONPATH PYTHONHOME
 export PYTHONNOUSERSITE=1
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 command -v nvcc >/dev/null || { echo "Load the cluster CUDA toolkit (nvcc) first." >&2; exit 1; }
+# KMITL has CUDA 12.0 and defaults to a newer GCC than this nvcc supports.
+# Include PTX so the B200 driver can JIT the kernels on Blackwell.
+if nvcc --version | grep -q 'release 12.0,' && command -v g++-11 >/dev/null; then
+    export CC=gcc-11 CXX=g++-11 CUDAHOSTCXX=g++-11
+    export CUDAARCHS=90
+fi
 python3 -c 'import sys; assert sys.version_info >= (3, 11), "Use Python 3.11 or newer"'
 python3 -m venv .venv-stage1
 python="$PWD/.venv-stage1/bin/python"

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-#SBATCH --partition=defq
+#SBATCH --partition=large
 #SBATCH --account=advanced
 #SBATCH --qos=advanced
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
 #SBATCH --mem=192G
-#SBATCH --gres=gpu:1
+#SBATCH --gres=gpu:3g.90gb:1
 #SBATCH --time=5-00:00:00
 #SBATCH --signal=B:USR1@300
 #SBATCH --job-name=stage1-all
@@ -13,6 +13,11 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?Submit from the repository root}"
 script="$PWD/stage-1/slurm_all.sh"
+smoke=0
+if [[ ${1:-} == --smoke ]]; then
+    smoke=1
+    shift
+fi
 run=$(realpath -m "${1:-artifacts/stage1/full_run}")
 attempt=${2:-1}
 previous=${3:-}
@@ -30,6 +35,10 @@ if [[ -n "$previous" ]]; then
         COMPLETED|TIMEOUT) ;;
         *) echo "Refusing restart after job $previous state=${state:-unknown}" >&2; exit 1 ;;
     esac
+fi
+if (( smoke )); then
+    run="$PWD/artifacts/stage1/smoke/$SLURM_JOB_ID"
+    limit=1
 fi
 
 mkdir -p "$run"
@@ -71,6 +80,10 @@ if not torch.cuda.is_available(): raise SystemExit("PyTorch CUDA unavailable")
 print("GPU:", torch.cuda.get_device_name(0))'
     "$python" smoke_lightgbm_cuda.py
     export LIGHTGBM_CUDA_READY=1
+    if (( smoke )); then
+        "$python" smoke_model_adapters.py --group trees --output "$run"
+        exec "$python" smoke_model_adapters.py --group torch --output "$run"
+    fi
     exec "$python" -u -m stage1.cli run --config stage1_config.json --output-dir "$run" --resume
 ) &
 worker=$!

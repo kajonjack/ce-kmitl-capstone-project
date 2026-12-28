@@ -15,7 +15,8 @@ sinfo -o "%P %l %G %c %m"
 sbatch --test-only stage-1/slurm_all.sh
 ```
 
-ตรวจว่า partition `defq` และ account/QoS `advanced` อนุญาต GPU 1 ตัว, 6 CPUs,
+คลัสเตอร์ KMITL ใช้ partition `large` และ account/QoS `advanced` ขอ B200 MIG
+`gpu:3g.90gb:1` จำนวน 1 ตัว, 6 CPUs,
 RAM 192 GiB และเวลา 5 วันต่อ job หากต้องปรับค่าดังกล่าวให้แก้บรรทัด
 `#SBATCH` ในสคริปต์ก่อนเริ่ม เพื่อให้ job ถัดไปใช้ค่าเดียวกัน
 คำสั่ง `--test-only` ตรวจคำขอทรัพยากรโดยไม่เริ่มฝึก
@@ -35,6 +36,18 @@ bash stage-1/setup_slurm.sh
 เป็นผลปกติของคำสั่งตรวจ metadata เท่านั้น ทุก job ต้องเข้าถึง GCS เพื่อยืนยันข้อมูล F9
 แม้มี cache แล้ว ใช้สิทธิ์อ่านของคลัสเตอร์หรือกำหนด `GOOGLE_APPLICATION_CREDENTIALS`
 เป็น path ของไฟล์ส่วนตัวนอก repo ที่ compute node อ่านได้ ห้าม commit credentials
+
+## ทดสอบ GPU ก่อนฝึกจริง
+
+```bash
+sbatch --time=00:15:00 --mem=32G --job-name=stage1-smoke stage-1/slurm_all.sh --smoke
+```
+
+โหมดนี้ใช้ข้อมูลจำลองกับทั้ง 5 โมเดล ไม่อ่าน GCS และไม่ส่งงานต่ออัตโนมัติ
+ตรวจผลใน `stage1-all-JOB_ID.log` และ `sacct -X -j JOB_ID --format=JobID,State,ExitCode`
+ถ้าใช้ Jupyter kernel ที่ไม่ได้โหลด Slurm module ให้โหลด `slurm/slurm/25.05`
+ใน login shell ที่ใช้ส่งงาน หรือกำหนด `SLURM_CONF=/cm/shared/apps/slurm/etc/slurm/slurm.conf`
+และเพิ่ม `/cm/local/apps/slurm/current/bin` ใน `PATH` ก่อนใช้คำสั่ง Slurm
 
 ## เริ่มหรือต่อจากผลเดิม
 

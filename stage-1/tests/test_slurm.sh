@@ -7,6 +7,9 @@ export work SLURM_JOB_ID=101 SLURM_SUBMIT_DIR="$PWD" STAGE1_PYTHON="$work/python
 export SLURM_RESTART_COUNT=0 STAGE1_MAX_JOBS=10
 script=stage-1/slurm_all.sh
 bash -n "$script"
+bash -n stage-1/setup_slurm.sh
+grep -Fxq '#SBATCH --partition=large' "$script"
+grep -Fxq '#SBATCH --gres=gpu:3g.90gb:1' "$script"
 scontrol() { echo "JobId=100 JobState=$prior"; }
 sacct() { echo '100|TIMEOUT'; }
 sbatch() { echo "$*" >> "$work/submitted"; echo '102;cluster'; }
