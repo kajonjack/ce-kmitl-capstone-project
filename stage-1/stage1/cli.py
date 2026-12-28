@@ -211,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             report["status"] = "BLOCKED_PREFLIGHT"
             report["training_started"] = False
         else:
+            from .checkpoint import StopRequested
             try:
                 from .workflow import run
                 run_dir=args.output_dir or f"artifacts/stage1/{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
@@ -219,6 +220,9 @@ def main(argv: list[str] | None = None) -> int:
                 report["output_dir"] = str((ROOT/run_dir).resolve()) if not Path(run_dir).is_absolute() else str(Path(run_dir))
                 report["status"] = report["run"]["status"]
                 report["training_started"] = True
+            except StopRequested:
+                print("Time limit approaching. Stopped at a fit boundary.", file=sys.stderr)
+                return 75
             except Exception as exc:
                 report["status"] = "FAILED"
                 report["training_started"] = False

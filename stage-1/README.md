@@ -2,6 +2,12 @@
 
 Stage 1 implements the experiment registry and runner described in [STAGE_1_IMPLEMENTATION.md](STAGE_1_IMPLEMENTATION.md). It uses the pinned v1 dataset and verifies the F9 publication metadata and CSV checksum before training.
 
+## Full study on Slurm
+
+From the **repository root**, use the [Slurm setup and resume guide](SLURM.md).
+After one-time setup, `sbatch stage-1/slurm_all.sh` starts or resumes all 23 canonical
+settings across F1–F4, including the regional and station-local partitions.
+
 ## Environment
 
 Run commands from this directory. The project Windows environment provides CUDA PyTorch, XGBoost, and PyTorch Forecasting:

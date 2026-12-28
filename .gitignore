@@ -1,6 +1,8 @@
 .env
 .venv/
 .venv-wsl/
+.venv-stage1/
+stage1-all-*.log
 venv
 __pycache__/
 *.pyc

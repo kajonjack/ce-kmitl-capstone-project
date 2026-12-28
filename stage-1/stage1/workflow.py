@@ -17,6 +17,7 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import pairwise_distances_argmin
 
 from .registry import build_registry, validate_registry
+from .checkpoint import check_stop, digest, load_horizon, save_horizon, StopRequested, verify_slurm_run, write_json
 from .tree_models import fit_tree
 from .torch_models import fit_sequence, predict_sequence
 
@@ -209,10 +210,14 @@ def _transform(x: np.ndarray, train: np.ndarray, neural: bool):
     return xt, imputer, scaler
 
 
-def _save_model(model, output: Path, exp_id: str, fold: str, partition: str, horizon: str) -> str:
+def _model_path(output: Path, exp_id: str, fold: str, partition: str, horizon: str) -> Path:
     safe=hashlib.sha1(str(partition).encode()).hexdigest()[:10]
     folder=output/"models"/exp_id/fold/safe; folder.mkdir(parents=True,exist_ok=True)
-    path=folder/f"h{horizon}.bin"
+    return folder/f"h{horizon}.bin"
+
+
+def _save_model(model, output: Path, exp_id: str, fold: str, partition: str, horizon: str) -> str:
+    path = _model_path(output, exp_id, fold, partition, horizon)
     if hasattr(model,"state_dict"):
         import torch
         payload={"state_dict":model.state_dict(),
@@ -263,12 +268,11 @@ CONTRASTS = {
 }
 
 
-def _paired_summary(output: Path, config: dict, allowed_ids: set[str]) -> list[dict]:
-    paths = list((output / "predictions").glob("*.csv")) if (output / "predictions").exists() else []
+def _paired_summary(output: Path, config: dict, paths: list[Path]) -> list[dict]:
     by_id_fold = {}
     for path in paths:
         bits=path.stem.split("_")
-        if len(bits)>=2 and bits[0] in allowed_ids: by_id_fold.setdefault((bits[0],bits[1]),[]).append(path)
+        by_id_fold.setdefault((bits[0], bits[1]), []).append(path)
     keycols = ["station_id", "site_id", "segment_id", "origin_date", "horizon", "target_date"]
     results=[]
     available_folds=sorted({fold for _,fold in by_id_fold})
@@ -350,10 +354,15 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
     output = Path(output_dir)
     if not output.is_absolute(): output=ROOT/output
     output.mkdir(parents=True, exist_ok=True)
+    code = {name: digest(Path(__file__).parent / name)
+            for name in ("workflow.py", "tree_models.py", "torch_models.py", "registry.py", "checkpoint.py")}
+    code["loader.py"] = digest(ROOT / "pm25_relationship" / "loader.py")
+    verify_slurm_run(output, source.fingerprint, config, code)
     (output / "resolved_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     pd.DataFrame([{**asdict(r), "canonical_id": r.canonical_id} for r in rows]).to_csv(output / "experiment_registry.csv", index=False)
     (output / "source_metadata.json").write_text(json.dumps(source.metadata or {}, indent=2, default=str), encoding="utf-8")
     fit_rows, failures = [], []
+    verified_shards = []
     prediction_rows = 0
     keys_written=set()
     seed = int(config["seed"])
@@ -361,6 +370,8 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
         if fold_name not in config["folds"]: raise ValueError(f"Unknown fold {fold_name}")
         fold = config["folds"][fold_name]
         for exp in canonical:
+            check_stop()
+            print(f"[{fold_name}/{exp.id}] {exp.model} {exp.dataset_scope}", file=sys.stderr, flush=True)
             feature_names = features_by_set[exp.feature_set]
             active = frame
             if exp.neighbor_policy != "none":
@@ -383,6 +394,7 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                 partitions = _partition_labels(info, active, is_train, is_valid,
                                                exp.dataset_scope, config, cutoff=fold[1])
                 for partition in sorted(set(partitions[is_train])):
+                    check_stop()
                     tr = is_train & (partitions == partition); va = is_valid & (partitions == partition)
                     minimum = int(config["minimum_partition_train_samples"])
                     if tr.sum() < minimum or not va.any():
@@ -395,20 +407,21 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                     meta_path = shard_path.with_suffix(".json")
                     fit_spec = {"source": source.fingerprint, "experiment": asdict(exp), "fold": fold_name,
                                 "partition": str(partition), "features": feature_names, "seed": seed,
-                                "config": config,
-                                "code": {name: hashlib.sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                                         for name in ("workflow.py", "tree_models.py", "torch_models.py", "registry.py")}}
+                                "config": config, "code": code}
                     fit_fingerprint = hashlib.sha256(json.dumps(fit_spec, sort_keys=True, default=str).encode()).hexdigest()
                     if resume and shard_path.is_file() and meta_path.is_file():
                         try:
                             cached_meta = json.loads(meta_path.read_text(encoding="utf-8"))
                             cached_digest = hashlib.sha256(shard_path.read_bytes()).hexdigest()
                             saved_models=cached_meta.get("model_paths",[])
-                            models_ok=all(Path(p).is_file() and hashlib.sha256(Path(p).read_bytes()).hexdigest()==cached_meta.get("model_checksums",{}).get(p) for p in saved_models)
+                            expected_models = 1 if exp.strategy == "joint" else 7
+                            models_ok = len(set(saved_models)) == expected_models and all(
+                                digest(Path(p)) == cached_meta["model_checksums"][p] for p in saved_models)
                             pp=cached_meta.get("preprocessing_path")
                             prep_ok=bool(pp and Path(pp).is_file() and hashlib.sha256(Path(pp).read_bytes()).hexdigest()==cached_meta.get("preprocessing_sha256"))
                             if cached_meta.get("fit_fingerprint") == fit_fingerprint and cached_meta.get("sha256") == cached_digest and models_ok and prep_ok:
                                 shard = pd.read_csv(shard_path, parse_dates=["origin_date", "target_date"])
+                                verified_shards.append(shard_path)
                                 prediction_rows += len(shard)
                                 fit_rows.append({"canonical_id": exp.id, "fold": fold_name,
                                     "partition_id": partition, "model": exp.model, "strategy": exp.strategy,
@@ -417,7 +430,7 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                                     "fit_seconds": cached_meta.get("fit_seconds", 0),
                                     "model_paths": json.dumps(saved_models),"preprocessing_path":pp,"status": "RESUMED"})
                                 continue
-                        except (OSError, ValueError, json.JSONDecodeError):
+                        except (OSError, ValueError, KeyError, TypeError, AttributeError):
                             pass
                     neural = exp.model in {"lstm", "gru", "tft"}
                     xt, imputer, scaler = _transform(x, tr, neural)
@@ -431,8 +444,10 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                         if profile.get("device_type") == "cuda":
                             raise RuntimeError("LightGBM CUDA is not supported by the native Windows build; run under the WSL CUDA environment")
                     started = time.perf_counter()
+                    resumed_seconds = 0.0
                     model_paths=[]
                     if exp.strategy == "joint":
+                        check_stop()
                         if exp.model == "xgboost":
                             from xgboost import XGBRegressor
                             profile["multi_strategy"] = "multi_output_tree"
@@ -462,17 +477,38 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                                 target_mean=float(scaler.mean_[feature_names.index("pm25")]) if exp.model == "tft" else 0.0,
                                 target_scale=float(scaler.scale_[feature_names.index("pm25")]) if exp.model == "tft" else 1.0)
                             pred_y = predict_sequence(model, xva, device="cuda")
+                            audit["fit_count"] = 1
+                        if pred_y.shape != yva.shape or not np.isfinite(pred_y).all():
+                            raise ValueError("Invalid joint prediction shape or values")
                         model_paths.append(_save_model(model,output,exp.id,fold_name,partition,"joint"))
+                        del model
                     else:
                         pred_y = np.zeros((len(xva), 7), dtype=np.float32); audit = {"fit_count": 7}
+                        order = np.argsort(meta.loc[tr, "origin_date"].to_numpy())
+                        split_at = min(len(order) - 1, max(1, int(len(order) * .9)))
+                        tridx = np.flatnonzero(tr)[order[:split_at]]
+                        evidx = np.flatnonzero(tr)[order[split_at:]]
                         if neural:
-                            # Chronological internal split, held wholly inside outer training.
-                            order = np.argsort(meta.loc[tr, "origin_date"].to_numpy())
-                            split_at = max(1, int(len(order) * .9)); tridx = np.flatnonzero(tr)[order[:split_at]]; evidx = np.flatnonzero(tr)[order[split_at:]]
-                            if len(evidx) == 0: evidx = tridx[-1:]; tridx = tridx[:-1]
-                            if len(tridx) < minimum: raise ValueError("Insufficient train rows after chronological early-stop split")
+                            if len(tridx) < minimum:
+                                failures.append({"id": exp.id, "fold": fold_name, "partition": partition,
+                                                 "status": "INCOMPLETE_COVERAGE", "train_rows": len(tridx),
+                                                 "reason": "Insufficient rows after chronological split"})
+                                continue
                             xfit, xearly = xt[tridx], xt[evidx]
-                            for h in range(7):
+                        for h in range(7):
+                            check_stop()
+                            path = _model_path(output, exp.id, fold_name, partition, str(h + 1))
+                            cached = load_horizon(path, fit_fingerprint, len(xva)) if resume else None
+                            model_paths.append(str(path))
+                            label = f"[{fold_name}/{exp.id}/{partition}] h{h + 1}"
+                            if cached is not None:
+                                pred_y[:, h], seconds = cached
+                                resumed_seconds += seconds
+                                print(f"{label} resumed", file=sys.stderr, flush=True)
+                                continue
+                            print(f"{label} training", file=sys.stderr, flush=True)
+                            fit_start = time.perf_counter()
+                            if neural:
                                 train_target = y[tridx] if exp.model == "tft" else y[tridx, h]
                                 early_target = y[evidx] if exp.model == "tft" else y[evidx, h]
                                 model, _, ha = fit_sequence(exp.model, xfit, train_target, xearly, early_target,
@@ -488,20 +524,22 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                                     target_scale=float(scaler.scale_[feature_names.index("pm25")]) if exp.model == "tft" else 1.0,
                                     selected_horizon=h if exp.model == "tft" else None)
                                 pred_y[:, h] = predict_sequence(model, xva, device="cuda").reshape(len(xva), -1)[:, 0]
-                                model_paths.append(_save_model(model,output,exp.id,fold_name,partition,str(h+1)))
                                 audit[f"h{h+1}_epochs"] = ha["epochs_ran"]
-                        else:
-                            order = np.argsort(meta.loc[tr, "origin_date"].to_numpy())
-                            split_at = max(1, int(len(order) * .9)); tridx = np.flatnonzero(tr)[order[:split_at]]; evidx = np.flatnonzero(tr)[order[split_at:]]
-                            if len(evidx) == 0: evidx = tridx[-1:]; tridx = tridx[:-1]
-                            for h in range(7):
+                            else:
                                 model, p, ha = fit_tree(exp.model, xtr[order[:split_at]], y[tr, h][order[:split_at]],
                                     xtr[order[split_at:]] if len(order[split_at:]) else xtr[order[-1:]],
                                     y[tr, h][order[split_at:]] if len(order[split_at:]) else y[tr, h][order[-1:]],
                                     profile=profile, seed=seed)
                                 pred_y[:, h] = model.predict(xva)
-                                model_paths.append(_save_model(model,output,exp.id,fold_name,partition,str(h+1)))
                                 audit[f"h{h+1}_best_iteration"] = ha.get("best_iteration")
+                            if not np.isfinite(pred_y[:, h]).all():
+                                raise ValueError(f"{label} produced non-finite predictions")
+                            _save_model(model, output, exp.id, fold_name, partition, str(h + 1))
+                            del model
+                            if resume:
+                                save_horizon(path, fit_fingerprint, pred_y[:, h], time.perf_counter() - fit_start)
+                        if neural:
+                            del xfit, xearly
                     valid_meta = meta.loc[va].reset_index(drop=True)
                     valid_info = info.loc[va].reset_index(drop=True)
                     pred_parts = []
@@ -514,29 +552,34 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                         pred_parts.append(part)
                     shard = pd.concat(pred_parts, ignore_index=True)
                     shard.to_csv(shard_path, index=False)
-                    model_checksums={p:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in model_paths}
-                    meta_path.write_text(json.dumps({"fit_fingerprint": fit_fingerprint,
+                    model_checksums={p:digest(Path(p)) for p in model_paths}
+                    write_json(meta_path, {"fit_fingerprint": fit_fingerprint,
                         "sha256": hashlib.sha256(shard_path.read_bytes()).hexdigest(),
                         "model_paths":model_paths,"model_checksums":model_checksums,
                         "preprocessing_path":preprocessing_path,
                         "preprocessing_sha256":hashlib.sha256(Path(preprocessing_path).read_bytes()).hexdigest(),
-                        "fit_count": audit["fit_count"], "fit_seconds": time.perf_counter()-started}, indent=2), encoding="utf-8")
+                        "fit_count": audit["fit_count"], "fit_seconds": resumed_seconds + time.perf_counter()-started})
                     prediction_rows += len(shard)
+                    verified_shards.append(shard_path)
                     fit_rows.append({"canonical_id": exp.id, "fold": fold_name, "partition_id": partition,
                         "model": exp.model, "strategy": exp.strategy, "train_rows": int(tr.sum()),
                         "validation_rows": int(va.sum()), "fit_count": audit["fit_count"],
-                        "fit_seconds": time.perf_counter()-started, "model_paths": json.dumps(model_paths),
+                        "fit_seconds": resumed_seconds + time.perf_counter()-started, "model_paths": json.dumps(model_paths),
                         "preprocessing_path": preprocessing_path,
                         "audit": json.dumps(audit)})
-                    del xt, x, y, meta, info
-                    gc.collect()
+                    del xt, xtr, xva
+                del x, y, meta, info
+                gc.collect()
+            except StopRequested:
+                raise
             except Exception as exc:
+                print(f"[{fold_name}/{exp.id}] {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                 status = "BLOCKED_UNSUPPORTED" if exp.strategy == "joint" and exp.model == "xgboost" else "FAILED"
                 failures.append({"id": exp.id, "fold": fold_name, "status": status,
                                  "reason": f"{type(exc).__name__}: {exc}"})
+    check_stop()
     metric_acc={}
-    for path in (output / "predictions").glob("*.csv") if (output / "predictions").exists() else []:
-        if path.stem.split("_")[0] not in selected_ids: continue
+    for path in verified_shards:
         shard=pd.read_csv(path,parse_dates=["origin_date","target_date"])
         if shard.empty: continue
         cid=str(shard.canonical_id.iloc[0]); fold_name=str(shard.fold.iloc[0])
@@ -573,7 +616,7 @@ def run(config: dict, output_dir: str, *, experiments: list[str] | None = None,
                 "primary_macro_station_mae":float(group.mae_macro_station.mean()) if complete else None,
                 "status":"COMPLETE" if complete else "INCOMPLETE"})
         pd.DataFrame(summaries).to_csv(output / "summary.csv",index=False)
-    paired = _paired_summary(output, config, selected_ids)
+    paired = _paired_summary(output, config, verified_shards)
     if paired: pd.DataFrame(paired).to_csv(output / "paired_contrasts.csv", index=False)
     pd.DataFrame(fit_rows).to_csv(output / "fit_index.csv", index=False)
     (output / "failures.json").write_text(json.dumps(failures, indent=2, default=str), encoding="utf-8")
